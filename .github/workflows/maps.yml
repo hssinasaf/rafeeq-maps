@@ -1,0 +1,34 @@
+# Builds the offline Iraq map packs and publishes them as a GitHub Release the app can download from.
+name: Build Iraq maps
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 1 5 * *'      # once a month
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: sudo apt-get update && sudo apt-get install -y osmium-tool && pip install osmium shapely overturemaps
+      - run: curl -fL --retry 3 -o iraq.osm.pbf https://download.geofabrik.de/asia/iraq-latest.osm.pbf
+      # Extra shops and places. If Overture changes its tool, the maps are still built from OpenStreetMap alone.
+      - run: overturemaps download --bbox=38.7,29.0,48.8,37.5 -f geojson --type=place -o places.geojson || rm -f places.geojson
+      - run: |
+          mkdir -p out
+          python - <<'PY' > list.txt
+          import json
+          for r in json.load(open('tools/regions.json', encoding='utf-8')): print(r['id'], ','.join(map(str, r['bbox'])))
+          PY
+          EXTRA="--extra tools/my_places.csv"; [ -f places.geojson ] && EXTRA="$EXTRA --overture places.geojson"
+          while read id box; do
+            osmium extract -b $box iraq.osm.pbf -o part.osm.pbf --overwrite < /dev/null
+            python tools/build_map.py part.osm.pbf out --regions tools/regions.json --only $id $EXTRA < /dev/null
+          done < list.txt
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release create maps-$(date +%Y%m%d-%H%M) out/*.rfj out/index.json --latest --title "خرائط العراق $(date +%Y-%m-%d)" --notes "Map data © OpenStreetMap contributors (ODbL). Places: Overture Maps Foundation."
