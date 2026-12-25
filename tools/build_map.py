@@ -51,7 +51,11 @@ def nm(t):
 def poi_cat(t):
     if 'place' in t and t['place'] in PLACE: return PLACE[t['place']]
     a = t.get('amenity')
-    if a == 'place_of_worship': return 'mosque' if t.get('religion', 'muslim') == 'muslim' else 'worship'
+    if a == 'place_of_worship':
+        # Never guess a mosque: many untagged places are churches, monasteries or temples
+        known = t.get('religion') == 'muslim' or t.get('building') == 'mosque'
+        named = 'religion' not in t and re.search(r'جامع|مسجد|حسيني|مصلى|mosque|masjid|mizgeft|مزگەوت', nm(t), re.I)
+        return 'mosque' if known or named else 'worship'
     if a in AMENITY: return AMENITY[a]
     s = t.get('shop')
     if s in ('car_repair', 'car_parts'): return 'repair'
