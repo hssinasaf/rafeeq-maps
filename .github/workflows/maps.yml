@@ -15,7 +15,11 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: sudo apt-get update && sudo apt-get install -y osmium-tool && pip install osmium shapely overturemaps
-      - run: curl -fL --retry 3 -o iraq.osm.pbf https://download.geofabrik.de/asia/iraq-latest.osm.pbf
+      # One download a day is enough: repeated builds reuse it, and the free server is not overloaded
+      - run: echo "DAY=$(date +%Y%m%d)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with: { path: iraq.osm.pbf, key: 'osm-${{ env.DAY }}' }
+      - run: test -s iraq.osm.pbf || curl -fL --retry 8 --retry-delay 45 --retry-all-errors -o iraq.osm.pbf https://download.geofabrik.de/asia/iraq-latest.osm.pbf
       # Extra shops and places. If Overture changes its tool, the maps are still built from OpenStreetMap alone.
       - run: overturemaps download --bbox=38.7,29.0,48.8,37.5 -f geojson --type=place -o places.geojson || rm -f places.geojson
       - run: |
