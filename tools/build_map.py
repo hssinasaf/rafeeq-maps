@@ -24,9 +24,10 @@ SPEED = [100, 80, 60, 50, 40, 40, 25, 15, 12, 15]
 DRIVABLE = 9          # highest routable class id
 CATS = ['fuel', 'charging', 'mosque', 'worship', 'restaurant', 'cafe', 'hospital', 'clinic', 'pharmacy', 'police',
         'school', 'university', 'bank', 'atm', 'market', 'shop', 'repair', 'wash', 'tyres', 'hotel', 'parking',
-        'gov', 'park', 'landmark', 'place', 'city', 'town', 'suburb', 'village', 'street']
+        'gov', 'park', 'landmark', 'place', 'city', 'town', 'suburb', 'village', 'street',
+        'mall']      # append only: the app stores these numbers
 CATID = {c: i for i, c in enumerate(CATS)}
-AMENITY = {'fuel': 'fuel', 'charging_station': 'charging', 'restaurant': 'restaurant', 'fast_food': 'restaurant',
+AMENITY = {'fuel': 'fuel', 'charging_station': 'charging', 'restaurant': 'restaurant', 'fast_food': 'restaurant', 'food_court': 'restaurant',
            'cafe': 'cafe', 'ice_cream': 'cafe', 'hospital': 'hospital', 'clinic': 'clinic', 'doctors': 'clinic',
            'dentist': 'clinic', 'pharmacy': 'pharmacy', 'police': 'police', 'school': 'school', 'kindergarten': 'school',
            'university': 'university', 'college': 'university', 'bank': 'bank', 'bureau_de_change': 'bank', 'atm': 'atm',
@@ -34,14 +35,27 @@ AMENITY = {'fuel': 'fuel', 'charging_station': 'charging', 'restaurant': 'restau
            'post_office': 'gov', 'embassy': 'gov', 'fire_station': 'gov', 'cinema': 'landmark', 'theatre': 'landmark'}
 PLACE = {'city': 'city', 'town': 'town', 'suburb': 'suburb', 'neighbourhood': 'suburb', 'quarter': 'suburb',
          'village': 'village', 'hamlet': 'village'}
-# First match wins; Overture Maps category names contain these words
-OVERTURE = [('gas_station', 'fuel'), ('fuel', 'fuel'), ('charging', 'charging'), ('mosque', 'mosque'), ('restaurant', 'restaurant'),
-            ('fast_food', 'restaurant'), ('coffee', 'cafe'), ('cafe', 'cafe'), ('hospital', 'hospital'), ('clinic', 'clinic'),
-            ('doctor', 'clinic'), ('dentist', 'clinic'), ('pharmacy', 'pharmacy'), ('police', 'police'), ('university', 'university'),
-            ('college', 'university'), ('school', 'school'), ('bank', 'bank'), ('atm', 'atm'), ('supermarket', 'market'),
-            ('grocery', 'market'), ('market', 'market'), ('tire', 'tyres'), ('car_wash', 'wash'), ('auto', 'repair'),
-            ('mechanic', 'repair'), ('hotel', 'hotel'), ('parking', 'parking'), ('government', 'gov'), ('park', 'park'),
-            ('store', 'shop'), ('shop', 'shop'), ('salon', 'shop'), ('mall', 'market'), ('landmark', 'landmark'), ('museum', 'landmark')]
+# First match wins. Matched on whole words of the Overture category ("park" must not match "parking", nor "atm" "treatment")
+OVERTURE = [(re.compile(r'(?:^|_)(?:' + k + r')(?:_|$)'), v) for k, v in [
+    ('gas_station|fuel|petrol', 'fuel'), ('charging', 'charging'), ('mosque', 'mosque'),
+    ('car_wash|car_detailing|auto_detailing', 'wash'), ('tires?|tire_shop|tire_dealer', 'tyres'), ('parking', 'parking'),
+    ('car_dealer|auto_dealer|automotive_dealer|motorcycle_dealer|car_rental|auto_insurance|auto_company', 'shop'),
+    ('auto|automotive|mechanic|car_repair|towing|transmission|car_stereo|windshield', 'repair'),
+    ('shopping_mall|shopping_center|shopping_centre|mall', 'mall'),
+    ('restaurant|fast_food|food_court|diner|steakhouse|buffet', 'restaurant'), ('coffee|cafe|tea_room|ice_cream', 'cafe'),
+    ('hotel|motel|hostel|resort|inn|lodging|bed_and_breakfast', 'hotel'), ('hospital', 'hospital'),
+    ('clinic|doctor|dentist|medical_center', 'clinic'), ('pharmacy', 'pharmacy'), ('police', 'police'),
+    ('university|college', 'university'), ('school|preschool|kindergarten', 'school'), ('atms?', 'atm'), ('bank|credit_union|banks', 'bank'),
+    ('supermarket|grocery|market|convenience_store|department_store', 'market'), ('government', 'gov'),
+    ('park|garden|playground|zoo|amusement_park|water_park', 'park'), ('store|shop|shopping|salon|bakery|boutique', 'shop'),
+    ('landmark|museum|monument|stadium|cinema|movie_theater', 'landmark')]]
+MALL = re.compile(r'(?:^|\s)(?:ال)?مول(?:\s|$)|\bmall\b', re.I)
+HOTEL = re.compile(r'فندق|فنادق|شقق|موتيل|سياحي|أوتيل|اوتيل|نزل|hotel|motel|hostel|suite|apart|resort|\binn\b|guest', re.I)
+
+
+def refine(c, name):
+    """Local shops often carry the generic shop tag while their name says mall."""
+    return 'mall' if c in ('market', 'shop') and MALL.search(name) else c
 
 
 def nm(t):
@@ -49,6 +63,11 @@ def nm(t):
 
 
 def poi_cat(t):
+    c = base_cat(t)
+    return refine(c, nm(t)) if c else None
+
+
+def base_cat(t):
     if 'place' in t and t['place'] in PLACE: return PLACE[t['place']]
     a = t.get('amenity')
     if a == 'place_of_worship':
@@ -58,14 +77,19 @@ def poi_cat(t):
         return 'mosque' if known or named else 'worship'
     if a in AMENITY: return AMENITY[a]
     s = t.get('shop')
-    if s in ('car_repair', 'car_parts'): return 'repair'
+    if s in ('car_repair', 'car_parts') or t.get('craft') in ('car_repair', 'auto_electrician') or a == 'vehicle_inspection': return 'repair'
+    if s == 'mall': return 'mall'
     if s == 'tyres': return 'tyres'
-    if s in ('supermarket', 'mall', 'department_store', 'wholesale'): return 'market'
+    if s in ('supermarket', 'department_store', 'wholesale'): return 'market'
     if s and s not in ('no', 'vacant'): return 'shop'
-    if t.get('tourism') in ('hotel', 'guest_house', 'motel', 'apartment'): return 'hotel'
-    if t.get('tourism') in ('attraction', 'museum', 'viewpoint', 'theme_park') or 'historic' in t: return 'landmark'
+    if t.get('tourism') in ('hotel', 'motel', 'hostel', 'resort'): return 'hotel'
+    # In Iraq these two tags are often put on private houses, so the name must say it is a lodging
+    if t.get('tourism') in ('guest_house', 'apartment', 'chalet'): return 'hotel' if HOTEL.search(nm(t)) else 'place'
+    if t.get('tourism') in ('theme_park', 'zoo') or t.get('leisure') in ('water_park', 'amusement_arcade'): return 'park'
+    if t.get('tourism') in ('attraction', 'museum', 'viewpoint') or 'historic' in t: return 'landmark'
     if t.get('office') == 'government': return 'gov'
-    if t.get('leisure') in ('park', 'stadium', 'sports_centre'): return 'park'
+    if t.get('leisure') in ('park', 'garden', 'playground', 'nature_reserve'): return 'park'
+    if t.get('leisure') in ('stadium', 'sports_centre'): return 'landmark'
     if t.get('man_made') in ('tower',) or t.get('bridge:name'): return 'landmark'
     if 'office' in t or 'craft' in t or 'amenity' in t: return 'place'
     return None
@@ -329,7 +353,7 @@ def extra_pois(args, bb):
             name = ((n.get('common') or {}).get('ar') if isinstance(n.get('common'), dict) else None) or n.get('primary')
             if not name or not g or (p.get('confidence') or 1) < .6 or p.get('operating_status') in ('permanently_closed',): continue
             cat = str((p.get('categories') or {}).get('primary') or p.get('basic_category') or '')
-            c = next((v for k, v in OVERTURE if k in cat), 'place')
+            c = refine(next((v for k, v in OVERTURE if k.search(cat)), 'place'), name)
             out.append((g[1], g[0], c, name.strip()))
     if args.extra:
         for r in csv.DictReader(open(args.extra, encoding='utf-8-sig')):
