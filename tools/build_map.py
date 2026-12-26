@@ -54,6 +54,7 @@ def rx(s): return re.compile(s, re.I)
 
 # Community data has plenty of wrong tags (a haulage office filed as a pharmacy). The name decides when it is clear.
 MALL = rx(r'(?:^|\s)(?:ال)?مول(?:\s|$)|\bmall\b')
+CENTRE = rx(MALL.pattern + r'|مجمع.*تجاري|المجمع التجاري|سيتي سنتر|city cent|shopping|avenue|[أا]فنيو|plaza|بلازا|galleria|مۆڵ|avm\b')
 HOTEL = rx(r'فندق|فنادق|شقق|موتيل|سياحي|[أا]وتيل|هوتيل|نزل|hotel|\botel|motel|hostel|suite|apart|resort|\binn\b|guest|hilton|marriott|ramada|rotana|sheraton|radisson|millennium|هۆتێل|هوتێل|هۆتێڵ|ئوتێل|مۆتێل|میوان|konağı')
 PHARM = rx(r'صيدل|صیدل|صدلي|^ص\s*[.\s]|pharmac|parmacy|eczane|دەرمانخان|دةرمانخان|درمانخان|داروخان|فارما|فارمس')
 HOSP = rx(r'مستشف|مشفى|مشفي|hosp|hastane|نەخۆشخان|نه‌خۆشخان|نةخوشخان|بیمارستان|مدينة الطب|medical city')
@@ -71,12 +72,13 @@ def refine(c, name, osm=True):
     if not name: return c
     if c in ('hospital', 'clinic', 'pharmacy', 'place') and re.search(r'بيطر|بيطار|\bvet', name, re.I): return 'place'
     if c in ('market', 'shop') and MALL.search(name): return 'mall'
+    if c == 'mall' and not osm and not CENTRE.search(name): return 'shop'
     if c in ('clinic', 'hospital', 'shop', 'place', 'market', 'pharmacy') and PHARM.search(name): return 'pharmacy'
     if c in ('clinic', 'hospital', 'place') and HOSP.search(name): return 'hospital'
     if c in ('hospital', 'pharmacy'):
         if c == 'hospital' and EMERG.search(name): return c
         if MED.search(name) and not re.search('مستلزمات', name): return 'clinic'
-        bad = c == 'pharmacy' and re.search('مذخر|مستلزمات|سيارة|مصبغ|عطار|قاعة|مكتب|مجمع', name)
+        bad = c == 'pharmacy' and re.search('مذخر|مستلزمات|تجهيز|سيارة|مصبغ|عطار|قاعة|مكتب|مجمع', name)
         return 'place' if not osm or bad or NOT_SHOP.search(name) else c
     if c == 'hotel': return c if HOTEL.search(name) or (osm and not re.match('بيت |دار|عمارة|شارع|موكب|مضيف|مجمع|مطعم|استاذ|مهندس|مدخل|ركن', name)) else 'restaurant' if re.match('مطعم', name) else 'place'
     if c == 'park':
