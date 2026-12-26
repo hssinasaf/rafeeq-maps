@@ -49,13 +49,44 @@ OVERTURE = [(re.compile(r'(?:^|_)(?:' + k + r')(?:_|$)'), v) for k, v in [
     ('supermarket|grocery|market|convenience_store|department_store', 'market'), ('government', 'gov'),
     ('park|garden|playground|zoo|amusement_park|water_park', 'park'), ('store|shop|shopping|salon|bakery|boutique', 'shop'),
     ('landmark|museum|monument|stadium|cinema|movie_theater', 'landmark')]]
-MALL = re.compile(r'(?:^|\s)(?:ال)?مول(?:\s|$)|\bmall\b', re.I)
-HOTEL = re.compile(r'فندق|فنادق|شقق|موتيل|سياحي|أوتيل|اوتيل|نزل|hotel|motel|hostel|suite|apart|resort|\binn\b|guest', re.I)
+def rx(s): return re.compile(s, re.I)
 
 
-def refine(c, name):
-    """Local shops often carry the generic shop tag while their name says mall."""
-    return 'mall' if c in ('market', 'shop') and MALL.search(name) else c
+# Community data has plenty of wrong tags (a haulage office filed as a pharmacy). The name decides when it is clear.
+MALL = rx(r'(?:^|\s)(?:ال)?مول(?:\s|$)|\bmall\b')
+HOTEL = rx(r'فندق|فنادق|شقق|موتيل|سياحي|[أا]وتيل|هوتيل|نزل|hotel|\botel|motel|hostel|suite|apart|resort|\binn\b|guest|hilton|marriott|ramada|rotana|sheraton|radisson|millennium|هۆتێل|هوتێل|هۆتێڵ|ئوتێل|مۆتێل|میوان|konağı')
+PHARM = rx(r'صيدل|صیدل|صدلي|^ص\s*[.\s]|pharmac|parmacy|eczane|دەرمانخان|دةرمانخان|درمانخان|داروخان|فارما|فارمس')
+HOSP = rx(r'مستشف|مشفى|مشفي|hosp|hastane|نەخۆشخان|نه‌خۆشخان|نةخوشخان|بیمارستان|مدينة الطب|medical city')
+EMERG = rx(r'طوار[ئي]|[إا]سعاف|emergency')
+MED = rx(r'عياد|طبي|طبيب|دكتور|دکتۆر|پزیشک|بزيشك|صحي|صحة|مستوصف|مختبر|جراح|[أا]سنان|عيون|شعاع|تاقیگ|clinic|clinik|medic|health|doctor|dent|\bdr\b|^د\s*[.\s]|klini|tıp|sağlık|نۆرینگ|نۆڕینگ|nor[ei]ngay|laborator|\blab\b|تةلاري|کلینیک')
+PARK = rx(r'پاڕک|متنزه|منتزه|متنزة|حديق|حدائق|بارك|پارک|پارك|park|باخ|بوستان|garden|bahçe|مدينة [أا]لعاب|zoo|حيوان|غاب')
+FUEL = rx(r'محط|وقود|بنزين|بانزين|بەنزین|بنزین|بةنزين|petrol|station|fuel|\bgas|سوخت|سووتەمەن|سوتەمەن|وێستگ|نفط|الدريس|shell|oil|akaryakıt|غاز|کاز')
+NOT_SHOP = rx(r'نقليات|شركة|شارع|موكب|جسر|تقاطع|ساحة|فلكة|مدرسة|جامع |حسيني|دائرة')
+SPORT = rx(r'ملعب|ملاعب|stadium|یاریگ|sport|رياض')
+BAKERY = rx(r'^(?:مخبز|مخابز|[أا]فران|فرن|صمون)')
+
+
+def refine(c, name, osm=True):
+    """Checks the kind against the name. osm=False: machine-collected places, which must prove the important kinds."""
+    if not name: return c
+    if c in ('hospital', 'clinic', 'pharmacy', 'place') and re.search(r'بيطر|بيطار|\bvet', name, re.I): return 'place'
+    if c in ('market', 'shop') and MALL.search(name): return 'mall'
+    if c in ('clinic', 'hospital', 'shop', 'place', 'market', 'pharmacy') and PHARM.search(name): return 'pharmacy'
+    if c in ('clinic', 'hospital', 'place') and HOSP.search(name): return 'hospital'
+    if c in ('hospital', 'pharmacy'):
+        if c == 'hospital' and EMERG.search(name): return c
+        if MED.search(name) and not re.search('مستلزمات', name): return 'clinic'
+        bad = c == 'pharmacy' and re.search('مذخر|مستلزمات|سيارة|مصبغ|عطار|قاعة|مكتب|مجمع', name)
+        return 'place' if not osm or bad or NOT_SHOP.search(name) else c
+    if c == 'hotel': return c if HOTEL.search(name) or (osm and not re.match('بيت |دار|عمارة|شارع|موكب|مضيف|مجمع|مطعم|استاذ|مهندس|مدخل|ركن', name)) else 'restaurant' if re.match('مطعم', name) else 'place'
+    if c == 'park':
+        if PARK.search(name): return c
+        return 'landmark' if SPORT.search(name) else c if osm and not NOT_SHOP.search(name) else 'place'
+    if c == 'fuel': return c if osm or FUEL.search(name) else 'place'
+    if c == 'restaurant' and BAKERY.match(name): return 'shop'
+    if c in ('shop', 'place') and re.match('مطعم ', name): return 'restaurant'
+    if c == 'repair' and re.match('معرض|معارض', name): return 'shop'
+    return c
 
 
 def nm(t):
@@ -353,7 +384,7 @@ def extra_pois(args, bb):
             name = ((n.get('common') or {}).get('ar') if isinstance(n.get('common'), dict) else None) or n.get('primary')
             if not name or not g or (p.get('confidence') or 1) < .6 or p.get('operating_status') in ('permanently_closed',): continue
             cat = str((p.get('categories') or {}).get('primary') or p.get('basic_category') or '')
-            c = refine(next((v for k, v in OVERTURE if k.search(cat)), 'place'), name)
+            c = refine(next((v for k, v in OVERTURE if k.search(cat)), 'place'), name, osm=False)
             out.append((g[1], g[0], c, name.strip()))
     if args.extra:
         for r in csv.DictReader(open(args.extra, encoding='utf-8-sig')):
